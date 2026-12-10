@@ -20,6 +20,7 @@ class PolicyError(ValueError):
 class Policy:
     allowed_rooms: frozenset[str] = frozenset()
     executable_path: str = ""
+    send_enabled: bool = False
 
     def require_room(self, room_name: str) -> None:
         if not isinstance(room_name, str) or room_name not in self.allowed_rooms:
@@ -48,8 +49,13 @@ def load_policy() -> Policy:
         if len(raw) > MAX_CONFIG_BYTES:
             raise ValueError("Config too large")
         data = json.loads(raw.decode("utf-8-sig"))
-        if not isinstance(data, dict) or set(data) != {"allowed_rooms", "kakaotalk_exe"}:
+        required = {"allowed_rooms", "kakaotalk_exe"}
+        if (not isinstance(data, dict) or not required <= set(data)
+                or set(data) - required - {"send_enabled"}):
             raise ValueError("Unknown or missing config keys")
+        send_enabled = data.get("send_enabled", False)
+        if type(send_enabled) is not bool:
+            raise ValueError("send_enabled must be a boolean")
         rooms = data["allowed_rooms"]
         if not isinstance(rooms, list) or len(rooms) > 20:
             raise ValueError("Invalid room list")
@@ -67,7 +73,7 @@ def load_policy() -> Policy:
         exe = _local_absolute_path(executable)
         if exe.name.casefold() != "kakaotalk.exe":
             raise ValueError("Unexpected executable")
-        return Policy(frozenset(rooms), str(exe))
+        return Policy(frozenset(rooms), str(exe), send_enabled)
     except (ValueError, OSError, RuntimeError, TypeError) as exc:
         raise PolicyError("Invalid local policy; access denied. Check SECURITY.md.") from exc
 

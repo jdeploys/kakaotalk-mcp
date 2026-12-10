@@ -1,2 +1,2 @@
-"""Read-only KakaoTalk MCP security fork."""
-__version__ = "0.3.0"
+"""KakaoTalk MCP security fork with per-message local approval."""
+__version__ = "0.4.0"

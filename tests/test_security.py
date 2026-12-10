@@ -56,7 +56,7 @@ def test_allowlist_is_exact_and_reload_revokes_access(policy_file):
 
 @pytest.mark.parametrize("data", ["{}", "{invalid", "[]", "null", "x" * 17000,
     '{"allowed_rooms":["*"],"kakaotalk_exe":""}',
-    '{"allowed_rooms":[],"kakaotalk_exe":"","send_enabled":true}'])
+    '{"allowed_rooms":[],"kakaotalk_exe":"","unknown_key":true}'])
 def test_invalid_configuration_fails_closed(policy_file, data):
     policy_file.write_text(data)
     with patch.object(server.controller, "read_chat_messages") as read:
@@ -85,11 +85,19 @@ def test_room_listing_hides_unapproved_and_duplicate_names(policy_file):
         assert server.kakao_list_open_rooms() == {"rooms": []}
 
 
-def test_only_four_read_tools_are_registered():
+def test_four_read_tools_and_one_approval_gated_send_are_registered():
     tools = asyncio.run(server.app.list_tools())
     assert {tool.name for tool in tools} == {
-        "kakao_health_check", "kakao_list_open_rooms", "kakao_read_messages", "kakao_extract_links"}
-    assert all(tool.annotations.readOnlyHint for tool in tools)
+        "kakao_health_check", "kakao_list_open_rooms", "kakao_read_messages", "kakao_extract_links",
+        "kakao_send_message"}
+    for tool in tools:
+        if tool.name == "kakao_send_message":
+            assert not tool.annotations.readOnlyHint
+            assert tool.annotations.destructiveHint
+            assert not tool.annotations.idempotentHint
+            assert set(tool.inputSchema["properties"]) == {"room_name", "message"}
+        else:
+            assert tool.annotations.readOnlyHint
 
 
 def test_allowed_read_is_bounded_and_marked_untrusted(policy_file):

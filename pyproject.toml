@@ -4,8 +4,8 @@ build-backend = "hatchling.build"
 
 [project]
 name = "kakaotalk-mcp-secure"
-version = "0.3.0"
-description = "Read-only, allowlisted KakaoTalk clipboard MCP for Windows"
+version = "0.4.0"
+description = "Allowlisted KakaoTalk MCP with local approval for each text send"
 readme = "README.md"
 requires-python = ">=3.12"
 license = {text = "MIT"}

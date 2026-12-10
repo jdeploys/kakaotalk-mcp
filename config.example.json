@@ -1,4 +1,5 @@
 {
   "allowed_rooms": [],
-  "kakaotalk_exe": ""
+  "kakaotalk_exe": "",
+  "send_enabled": false
 }
