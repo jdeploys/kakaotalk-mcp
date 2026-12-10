@@ -1,77 +1,78 @@
-"""Central configuration for KakaoTalk MCP Server."""
+"""Local, fail-closed policy. No tool can edit or expand this policy."""
+import json
 import os
+from dataclasses import dataclass
+from pathlib import Path
 
-# KakaoTalk window class names
-KAKAO_MAIN_WINDOW_CLASS = "EVA_Window_Dblclk"
-KAKAO_MAIN_WINDOW_TITLE = "카카오톡"
+MAX_MESSAGES = 100
+MAX_RAW_CHARS = 256_000
+MAX_RESPONSE_CHARS = 24_000
+MAX_CONFIG_BYTES = 16_384
 KAKAO_CHAT_WINDOW_CLASS = "EVA_Window_Dblclk"
-KAKAO_LIST_CONTROL_CLASS = "EVA_VH_ListControl_Dblclk"
-KAKAO_EDIT_CLASS = "RICHEDIT50W"
+KAKAO_MAIN_WINDOW_TITLE = "카카오톡"
 
-# Win32 message constants
-WM_SETTEXT = 0x000C
-WM_KEYDOWN = 0x0100
-WM_KEYUP = 0x0101
-WM_CHAR = 0x0102
-VK_RETURN = 0x0D
-VK_CONTROL = 0x11
-VK_ESCAPE = 0x1B
-VK_A = 0x41
-VK_C = 0x43
-KEYEVENTF_KEYUP = 0x0002
 
-# KakaoTalk data paths
-KAKAO_LOCAL_DATA = os.path.join(
-    os.environ.get("LOCALAPPDATA", ""),
-    "Kakao", "KakaoTalk"
-)
-KAKAO_USERS_DIR = os.path.join(KAKAO_LOCAL_DATA, "users")
+class PolicyError(ValueError):
+    """Safe-to-display policy rejection."""
 
-# Image cache subdirectories to monitor
-IMAGE_CACHE_SUBDIRS = [
-    "chat_data/cli_http_v2",
-    "chat_data/cli/thumbnail",
-    "chat_data/oci_v2",
-    "chat_data/mci_v2",
-]
 
-# Timeouts and intervals
-CLIPBOARD_MAX_RETRIES = 5
-CLIPBOARD_RETRY_INTERVAL_SEC = 0.1
-KEY_COMBO_WAIT_SEC = 0.15  # Was 0.3 — Ctrl+A/C combo wait
+@dataclass(frozen=True)
+class Policy:
+    allowed_rooms: frozenset[str] = frozenset()
+    executable_path: str = ""
 
-# Window and focus timing
-WINDOW_ACTIVATE_WAIT_SEC = 0.15  # Was 0.2 — after bring_window_to_front
-EDIT_CLICK_WAIT_SEC = 0.08  # Was 0.1 — after clicking edit control
-CLIPBOARD_PASTE_WAIT_SEC = 0.03  # Was 0.05 — after clipboard set, before Ctrl+V
-AFTER_PASTE_WAIT_SEC = 0.05  # Was 0.1 — after Ctrl+V, before Enter
+    def require_room(self, room_name: str) -> None:
+        if not isinstance(room_name, str) or room_name not in self.allowed_rooms:
+            raise PolicyError("Room is not allowed by the local configuration.")
 
-# Search and open room timing
-SEARCH_ACTIVATE_WAIT_SEC = 0.3  # Was 0.5 — after Ctrl+F
-SEARCH_CHAR_INTERVAL_SEC = 0.02  # Per-character typing delay
-SEARCH_RESULTS_WAIT_SEC = 0.8  # Was 1.5 — wait for search results
-SEARCH_OPEN_WAIT_SEC = 0.5  # Was 1.0 — after Enter to open room
 
-# Image sending
-SUPPORTED_IMAGE_EXTENSIONS = {'.jpg', '.jpeg', '.png', '.gif', '.bmp', '.webp'}
-IMAGE_CONFIRM_WAIT_SEC = 0.5  # Was 1.0 — dialog render wait
-IMAGE_BETWEEN_SEND_WAIT_SEC = 1.0  # Was 1.5 — between multiple images
-IMAGE_FOCUS_WAIT_SEC = 0.2  # Was 0.3 — after bring_window_to_front for image
-IMAGE_SET_FOCUS_WAIT_SEC = 0.2  # Was 0.3 — after SetFocus on edit
-IMAGE_DIALOG_POLL_INTERVAL_SEC = 0.15  # Was 0.2 — dialog poll interval
-IMAGE_AFTER_CONFIRM_WAIT_SEC = 0.3  # Was 0.5 — after Enter on dialog
+def _local_absolute_path(value: str) -> Path:
+    path = Path(value)
+    if not path.is_absolute() or str(path).startswith(("\\\\", "//")):
+        raise ValueError("Expected an absolute local path")
+    resolved = path.resolve(strict=True)
+    if str(resolved).startswith(("\\\\", "//")) or not resolved.is_file():
+        raise ValueError("Expected a local file")
+    return resolved
 
-# Mention timing
-MENTION_FOCUS_WAIT_SEC = 0.2  # Was 0.3 — after bring to front
-MENTION_CLICK_WAIT_SEC = 0.15  # Was 0.2 — after clicking edit
-MENTION_AT_WAIT_SEC = 0.5  # Was 0.8 — after typing @
-MENTION_NAME_WAIT_SEC = 0.6  # Was 1.0 — after typing name
-MENTION_SELECT_WAIT_SEC = 0.3  # Was 0.5 — after Enter to select
-MENTION_PASTE_WAIT_SEC = 0.2  # Was 0.3 — after Ctrl+V
-MENTION_SEND_WAIT_SEC = 0.3  # Was 0.5 — after final Enter
 
-# Default output directory for downloaded images
-DEFAULT_IMAGE_OUTPUT_DIR = os.path.join(
-    os.environ.get("USERPROFILE", ""),
-    "Documents", "KakaoMCP_Images"
-)
+def load_policy() -> Policy:
+    """Reload on each operation so removals take effect without a restart."""
+    config_path = os.environ.get("KAKAO_MCP_CONFIG")
+    if not config_path:
+        return Policy()
+    try:
+        path = _local_absolute_path(config_path)
+        with path.open("rb") as stream:
+            raw = stream.read(MAX_CONFIG_BYTES + 1)
+        if len(raw) > MAX_CONFIG_BYTES:
+            raise ValueError("Config too large")
+        data = json.loads(raw.decode("utf-8-sig"))
+        if not isinstance(data, dict) or set(data) != {"allowed_rooms", "kakaotalk_exe"}:
+            raise ValueError("Unknown or missing config keys")
+        rooms = data["allowed_rooms"]
+        if not isinstance(rooms, list) or len(rooms) > 20:
+            raise ValueError("Invalid room list")
+        for room in rooms:
+            if (not isinstance(room, str) or not room.strip() or len(room) > 200
+                    or any(ord(char) < 32 for char in room) or room == "*"):
+                raise ValueError("Invalid room name")
+        if len(set(rooms)) != len(rooms):
+            raise ValueError("Duplicate room names")
+        executable = data["kakaotalk_exe"]
+        if not isinstance(executable, str):
+            raise ValueError("Invalid executable")
+        if not executable and not rooms:
+            return Policy()
+        exe = _local_absolute_path(executable)
+        if exe.name.casefold() != "kakaotalk.exe":
+            raise ValueError("Unexpected executable")
+        return Policy(frozenset(rooms), str(exe))
+    except (ValueError, OSError, RuntimeError, TypeError) as exc:
+        raise PolicyError("Invalid local policy; access denied. Check SECURITY.md.") from exc
+
+
+def validate_limit(value: int) -> int:
+    if type(value) is not int or not 1 <= value <= MAX_MESSAGES:
+        raise PolicyError(f"max_messages must be an integer from 1 to {MAX_MESSAGES}.")
+    return value

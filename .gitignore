@@ -7,3 +7,13 @@ build/
 .pytest_cache/
 .claude/
 test_images/
+
+# Local policy and sensitive runtime material must never be published.
+config.json
+*.local.json
+.env
+.env.*
+*.log
+audit-results.json
+bandit-results.json
+.runtime-venv/

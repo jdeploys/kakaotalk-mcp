@@ -1,271 +1,125 @@
-"""Mock-based unit tests for kakao_mcp.controller."""
-import sys
-import os
+"""No test is permitted to touch real Windows UI or clipboard content."""
+from unittest.mock import MagicMock
+
 import pytest
-from unittest.mock import patch, MagicMock
 
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', 'src'))
-
-from kakao_mcp import controller, config
+from kakao_mcp import config, controller
 
 
-# ---------------------------------------------------------------------------
-# is_kakaotalk_running
-# ---------------------------------------------------------------------------
-
-@patch("kakao_mcp.controller.win32process")
-@patch("kakao_mcp.controller.win32gui")
-def test_is_running_true(mock_gui, mock_proc):
-    mock_gui.FindWindow.return_value = 12345
-    mock_proc.GetWindowThreadProcessId.return_value = (0, 9876)
-    result = controller.is_kakaotalk_running()
-    assert result["running"] is True
-    assert result["hwnd"] == 12345
-    assert result["pid"] == 9876
-    mock_gui.FindWindow.assert_called_once_with(
-        config.KAKAO_MAIN_WINDOW_CLASS, config.KAKAO_MAIN_WINDOW_TITLE
-    )
+@pytest.fixture(autouse=True)
+def windows(monkeypatch):
+    mocks = {}
+    for name in ("win32gui", "win32api", "win32process", "win32clipboard", "_kernel32"):
+        mocks[name] = MagicMock()
+        monkeypatch.setattr(controller, name, mocks[name])
+    monkeypatch.setattr(controller, "_last_sequence", 10)
+    return mocks
 
 
-@patch("kakao_mcp.controller.win32gui")
-def test_is_running_false(mock_gui):
-    mock_gui.FindWindow.return_value = 0
-    result = controller.is_kakaotalk_running()
-    assert result["running"] is False
-    assert result["hwnd"] is None
+@pytest.fixture
+def copied_chat(monkeypatch, windows):
+    monkeypatch.setattr(controller, "find_chat_window", lambda *args: 123)
+    monkeypatch.setattr(controller, "_trusted_window", lambda *args: True)
+    gui = windows["win32gui"]
+    gui.GetAncestor.return_value = 123
+    gui.GetWindowText.return_value = "Allowed"
+    gui.GetClassName.return_value = config.KAKAO_CHAT_WINDOW_CLASS
+    clip = windows["win32clipboard"]
+    clip.GetClipboardSequenceNumber.return_value = 11
+    clip.GetClipboardOwner.return_value = 124
+    clip.IsClipboardFormatAvailable.return_value = True
+    clip.GetClipboardData.return_value = "[Alice] [오전 10:00] Hello"
+    windows["_kernel32"].GlobalSize.return_value = 100
+    return clip
 
 
-# ---------------------------------------------------------------------------
-# find_chat_window
-# ---------------------------------------------------------------------------
-
-@patch("kakao_mcp.controller.win32gui")
-def test_find_chat_window_found(mock_gui):
-    # Simulate EnumWindows calling the callback with a matching window
-    def enum_side_effect(callback, _):
-        # Simulate a matching window
-        mock_gui.IsWindowVisible.return_value = True
-        mock_gui.GetClassName.return_value = config.KAKAO_CHAT_WINDOW_CLASS
-        mock_gui.GetWindowText.return_value = "TestRoom"
-        callback(99999, None)
-
-    mock_gui.EnumWindows.side_effect = enum_side_effect
-    result = controller.find_chat_window("TestRoom")
-    assert result == 99999
+def test_verified_copy_is_read_once_and_not_modified(copied_chat):
+    first = controller.read_chat_messages("Allowed", "trusted.exe")
+    second = controller.read_chat_messages("Allowed", "trusted.exe")
+    assert first["success"] and "Hello" in first["raw_text"]
+    assert not second["success"]
+    copied_chat.GetClipboardData.assert_called_once()
+    copied_chat.EmptyClipboard.assert_not_called()
+    copied_chat.SetClipboardData.assert_not_called()
+    assert copied_chat.CloseClipboard.call_count == 2
 
 
-@patch("kakao_mcp.controller.win32gui")
-def test_find_chat_window_not_found(mock_gui):
-    def enum_side_effect(callback, _):
-        mock_gui.IsWindowVisible.return_value = True
-        mock_gui.GetClassName.return_value = config.KAKAO_CHAT_WINDOW_CLASS
-        mock_gui.GetWindowText.return_value = "OtherRoom"
-        callback(99999, None)
-
-    mock_gui.EnumWindows.side_effect = enum_side_effect
-    result = controller.find_chat_window("TestRoom")
-    assert result is None
+@pytest.mark.parametrize("sequence", [10, None])
+def test_startup_or_replayed_clipboard_never_read(copied_chat, monkeypatch, sequence):
+    monkeypatch.setattr(controller, "_last_sequence", sequence)
+    copied_chat.GetClipboardSequenceNumber.return_value = 10
+    assert not controller.read_chat_messages("Allowed", "trusted.exe")["success"]
+    copied_chat.GetClipboardData.assert_not_called()
 
 
-# ---------------------------------------------------------------------------
-# list_chat_windows
-# ---------------------------------------------------------------------------
-
-@patch("kakao_mcp.controller.win32gui")
-def test_list_chat_windows(mock_gui):
-    mock_gui.FindWindow.return_value = 10000  # main window
-
-    call_count = [0]
-    rooms_data = [
-        (10000, config.KAKAO_MAIN_WINDOW_TITLE),  # main window — should be excluded
-        (20001, "Room A"),
-        (20002, "Room B"),
-    ]
-
-    def enum_side_effect(callback, _):
-        for hwnd, title in rooms_data:
-            mock_gui.IsWindowVisible.return_value = True
-            mock_gui.GetClassName.return_value = config.KAKAO_CHAT_WINDOW_CLASS
-            mock_gui.GetWindowText.return_value = title
-            callback(hwnd, None)
-
-    mock_gui.EnumWindows.side_effect = enum_side_effect
-    result = controller.list_chat_windows()
-    titles = [r["title"] for r in result]
-    assert "Room A" in titles
-    assert "Room B" in titles
-    assert config.KAKAO_MAIN_WINDOW_TITLE not in titles
+def test_other_room_or_app_clipboard_never_read(copied_chat, windows):
+    windows["win32gui"].GetAncestor.return_value = 999
+    assert not controller.read_chat_messages("Allowed", "trusted.exe")["success"]
+    copied_chat.GetClipboardData.assert_not_called()
 
 
-# ---------------------------------------------------------------------------
-# send_message_to_room
-# ---------------------------------------------------------------------------
-
-@patch("kakao_mcp.controller.win32api")
-@patch("kakao_mcp.controller.find_child_window_recursive")
-@patch("kakao_mcp.controller.find_chat_window")
-def test_send_message_success(mock_find, mock_child, mock_api):
-    mock_find.return_value = 11111
-    mock_child.return_value = 22222
-    result = controller.send_message_to_room("TestRoom", "Hello")
-    assert result["success"] is True
-    assert "sent" in result["message"].lower()
+def test_changed_process_never_read(copied_chat, monkeypatch):
+    monkeypatch.setattr(controller, "_trusted_window", lambda *args: False)
+    assert not controller.read_chat_messages("Allowed", "trusted.exe")["success"]
+    copied_chat.GetClipboardData.assert_not_called()
 
 
-@patch("kakao_mcp.controller.find_chat_window")
-def test_send_message_room_not_found(mock_find):
-    mock_find.return_value = None
-    result = controller.send_message_to_room("NoRoom", "Hello")
-    assert result["success"] is False
-    assert "not found" in result["error"]
+def test_renamed_window_never_read(copied_chat, windows):
+    windows["win32gui"].GetWindowText.return_value = "Different"
+    assert not controller.read_chat_messages("Allowed", "trusted.exe")["success"]
+    copied_chat.GetClipboardData.assert_not_called()
 
 
-@patch("kakao_mcp.controller.find_child_window_recursive")
-@patch("kakao_mcp.controller.find_chat_window")
-def test_send_message_no_edit_control(mock_find, mock_child):
-    mock_find.return_value = 11111
-    mock_child.return_value = None
-    result = controller.send_message_to_room("TestRoom", "Hello")
-    assert result["success"] is False
-    assert "edit control" in result["error"].lower()
+def test_oversized_clipboard_rejected_before_loading(copied_chat, windows):
+    windows["_kernel32"].GlobalSize.return_value = 2_000_000
+    assert not controller.read_chat_messages("Allowed", "trusted.exe")["success"]
+    copied_chat.GetClipboardData.assert_not_called()
 
 
-# ---------------------------------------------------------------------------
-# read_chat_messages
-# ---------------------------------------------------------------------------
-
-@patch("kakao_mcp.controller._read_clipboard_text")
-@patch("kakao_mcp.controller._send_ctrl_key_combo")
-@patch("kakao_mcp.controller._user32")
-@patch("kakao_mcp.controller.win32gui")
-@patch("kakao_mcp.controller.find_child_window_recursive")
-@patch("kakao_mcp.controller.find_chat_window")
-def test_read_messages_success(mock_find, mock_child, mock_gui, mock_user32, mock_ctrl, mock_clip):
-    mock_find.return_value = 11111
-    mock_child.return_value = 33333
-    mock_gui.GetWindowRect.return_value = (0, 0, 100, 100)
-    mock_clip.return_value = "[Room] [대화상대 2명]\n[A] [오전 10:00] Hello"
-    result = controller.read_chat_messages("Room")
-    assert result["success"] is True
-    assert "Hello" in result["raw_text"]
+def test_nontext_clipboard_rejected(copied_chat):
+    copied_chat.IsClipboardFormatAvailable.return_value = False
+    assert not controller.read_chat_messages("Allowed", "trusted.exe")["success"]
+    copied_chat.GetClipboardData.assert_not_called()
 
 
-@patch("kakao_mcp.controller.find_chat_window")
-def test_read_messages_room_not_found(mock_find):
-    mock_find.return_value = None
-    result = controller.read_chat_messages("NoRoom")
-    assert result["success"] is False
+def test_clipboard_race_fails_closed(copied_chat):
+    copied_chat.GetClipboardSequenceNumber.side_effect = [11, 12]
+    result = controller.read_chat_messages("Allowed", "trusted.exe")
+    assert not result["success"] and "raw_text" not in result
 
 
-# ---------------------------------------------------------------------------
-# get_kakao_user_hash_dir
-# ---------------------------------------------------------------------------
-
-@patch("os.listdir")
-@patch("os.path.isdir")
-def test_get_user_hash_dir_found(mock_isdir, mock_listdir):
-    mock_isdir.return_value = True
-    mock_listdir.return_value = ["a" * 40, "not_a_hash"]
-
-    # Make only the 40-char entry look like a directory
-    def isdir_side(path):
-        return True
-
-    mock_isdir.side_effect = isdir_side
-    result = controller.get_kakao_user_hash_dir()
-    assert result is not None
-    assert "a" * 40 in result
+def test_private_exception_is_not_returned(copied_chat):
+    copied_chat.GetClipboardData.side_effect = RuntimeError("private-token")
+    result = controller.read_chat_messages("Allowed", "trusted.exe")
+    assert not result["success"] and "private-token" not in str(result)
+    copied_chat.CloseClipboard.assert_called_once()
 
 
-@patch("os.path.isdir")
-def test_get_user_hash_dir_no_users_dir(mock_isdir):
-    mock_isdir.return_value = False
-    result = controller.get_kakao_user_hash_dir()
-    assert result is None
+def test_open_failure_does_not_close_unowned_clipboard(copied_chat):
+    copied_chat.OpenClipboard.side_effect = RuntimeError("busy")
+    assert not controller.read_chat_messages("Allowed", "trusted.exe")["success"]
+    copied_chat.CloseClipboard.assert_not_called()
 
 
-# ---------------------------------------------------------------------------
-# _copy_image_to_clipboard
-# ---------------------------------------------------------------------------
-
-@patch("kakao_mcp.controller.win32clipboard")
-@patch("kakao_mcp.controller.subprocess")
-@patch("os.path.isfile", return_value=True)
-@patch("os.path.abspath", return_value="C:\\test\\image.jpg")
-def test_copy_image_to_clipboard_success(mock_abs, mock_isfile, mock_subprocess,
-                                          mock_clipboard):
-    # Fake BMP data: 14-byte file header + 40-byte info header + pixel data
-    fake_bmp = b"BM" + b"\x00" * 12 + b"\x00" * 40 + b"\xff" * 100
-    mock_result = mock_subprocess.run.return_value
-    mock_result.returncode = 0
-    mock_result.stdout = fake_bmp
-    controller._copy_image_to_clipboard("C:\\test\\image.jpg")
-    mock_subprocess.run.assert_called_once()
-    call_args = mock_subprocess.run.call_args[0][0]
-    assert call_args[0] == "powershell"
-    mock_clipboard.OpenClipboard.assert_called_once()
-    mock_clipboard.EmptyClipboard.assert_called_once()
-    mock_clipboard.SetClipboardData.assert_called_once()
+def test_duplicate_titles_are_rejected(monkeypatch):
+    monkeypatch.setattr(controller, "list_chat_windows", lambda _: [
+        {"hwnd": 1, "title": "Allowed"}, {"hwnd": 2, "title": "Allowed"}])
+    assert controller.find_chat_window("Allowed", "trusted.exe") is None
 
 
-@patch("os.path.isfile", return_value=False)
-@patch("os.path.abspath", return_value="C:\\nonexistent.jpg")
-def test_copy_image_to_clipboard_not_found(mock_abs, mock_isfile):
-    with pytest.raises(FileNotFoundError):
-        controller._copy_image_to_clipboard("C:\\nonexistent.jpg")
+def test_same_class_in_wrong_executable_is_excluded(windows, monkeypatch):
+    gui = windows["win32gui"]
+    gui.IsWindowVisible.return_value = True
+    gui.GetClassName.return_value = config.KAKAO_CHAT_WINDOW_CLASS
+    gui.GetWindowText.return_value = "Allowed"
+    gui.EnumWindows.side_effect = lambda callback, data: callback(123, data)
+    windows["win32process"].GetWindowThreadProcessId.return_value = (1, 2)
+    monkeypatch.setattr(controller, "_process_path", lambda _: "C:/other/KakaoTalk.exe")
+    assert controller.list_chat_windows("C:/trusted/KakaoTalk.exe") == []
 
 
-# ---------------------------------------------------------------------------
-# send_image_to_room
-# ---------------------------------------------------------------------------
-
-@patch("kakao_mcp.controller._copy_image_to_clipboard")
-@patch("kakao_mcp.controller.win32gui")
-@patch("kakao_mcp.controller._user32")
-@patch("kakao_mcp.controller._send_ctrl_key_combo")
-@patch("kakao_mcp.controller.bring_window_to_front")
-@patch("kakao_mcp.controller.find_child_window_recursive")
-@patch("kakao_mcp.controller.find_chat_window")
-@patch("os.path.splitext", return_value=("C:\\test\\image", ".jpg"))
-@patch("os.path.isfile", return_value=True)
-@patch("os.path.abspath", return_value="C:\\test\\image.jpg")
-def test_send_image_success(mock_abs, mock_isfile, mock_split, mock_find,
-                            mock_find_child, mock_bring, mock_ctrl,
-                            mock_user32, mock_win32gui, mock_copy):
-    mock_find.return_value = 11111
-    mock_find_child.return_value = 22222
-    mock_win32gui.GetWindowRect.return_value = (100, 100, 200, 120)
-    # Simulate dialog appearing (foreground changes to a different window)
-    mock_user32.GetForegroundWindow.side_effect = [11111, 33333]
-    result = controller.send_image_to_room("TestRoom", "C:\\test\\image.jpg")
-    assert result["success"] is True
-    assert "sent" in result["message"].lower()
-    mock_copy.assert_called_once()
-    mock_bring.assert_called_once()
-
-
-@patch("os.path.isfile", return_value=False)
-@patch("os.path.abspath", return_value="C:\\nonexistent.jpg")
-def test_send_image_file_not_found(mock_abs, mock_isfile):
-    result = controller.send_image_to_room("TestRoom", "C:\\nonexistent.jpg")
-    assert result["success"] is False
-    assert "not found" in result["error"]
-
-
-@patch("os.path.splitext", return_value=("C:\\test\\doc", ".pdf"))
-@patch("os.path.isfile", return_value=True)
-@patch("os.path.abspath", return_value="C:\\test\\doc.pdf")
-def test_send_image_unsupported_format(mock_abs, mock_isfile, mock_split):
-    result = controller.send_image_to_room("TestRoom", "C:\\test\\doc.pdf")
-    assert result["success"] is False
-    assert "unsupported" in result["error"].lower()
-
-
-@patch("os.path.splitext", return_value=("C:\\test\\image", ".jpg"))
-@patch("os.path.isfile", return_value=True)
-@patch("os.path.abspath", return_value="C:\\test\\image.jpg")
-@patch("kakao_mcp.controller.find_chat_window", return_value=None)
-def test_send_image_room_not_found(mock_find, mock_abs, mock_isfile, mock_split):
-    result = controller.send_image_to_room("NoRoom", "C:\\test\\image.jpg")
-    assert result["success"] is False
-    assert "not found" in result["error"]
+def test_process_handle_closed_on_query_failure(windows):
+    windows["win32process"].GetModuleFileNameEx.side_effect = RuntimeError("denied")
+    with pytest.raises(RuntimeError):
+        controller._process_path(123)
+    windows["win32api"].OpenProcess.return_value.Close.assert_called_once()

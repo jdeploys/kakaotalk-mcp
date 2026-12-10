@@ -1,203 +1,108 @@
-# KakaoTalk MCP Server
+# KakaoTalk MCP — 읽기 전용 보안 포크
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
-[![Python 3.10+](https://img.shields.io/badge/python-3.10+-blue.svg)](https://www.python.org/downloads/)
-[![Windows](https://img.shields.io/badge/platform-Windows-0078d4.svg)](https://www.microsoft.com/windows)
+[kronenz/kakaotalk-mcp](https://github.com/kronenz/kakaotalk-mcp)의
+`7b41dd9da473e7a9e2f4b07ec27bdf3289fcc5fb`에서 분기했습니다.
+원저작자의 MIT 라이선스를 유지합니다.
 
-카카오톡 PC를 Win32 API로 제어하는 [MCP (Model Context Protocol)](https://modelcontextprotocol.io/) 서버입니다.
+**자동 전송이 없는 보수적인 읽기 전용 버전입니다.**
+설정이 없으면 어떤 방도 읽지 않습니다. 사용자가 허용한 방에서 **직접 선택하고
+Ctrl+C로 복사한 메시지**만 MCP에 반환합니다.
+자동으로 방을 열거나 키보드·마우스를 조작하지 않습니다.
 
-Claude Desktop, Claude Code 등 MCP 클라이언트에서 카카오톡 메시지를 보내고, 읽고, 채팅방을 관리할 수 있습니다.
+## 변경한 보안 경계
 
-## 주요 기능
+- 방 이름은 로컬 설정의 정확한 허용 목록과 일치해야 합니다. 와일드카드는 허용하지 않습니다.
+- 창 클래스뿐 아니라 실행 파일의 절대 경로와 소유 프로세스를 확인합니다.
+- 같은 이름의 열린 방이 여러 개면 거부합니다.
+- 클립보드 소유 창이 요청한 방인지 확인합니다. 서버 시작 전 복사한 내용과 이미 읽은 선택은 거부합니다.
+- 클립보드를 덮어쓰거나 비우지 않습니다. 크기를 확인한 뒤 텍스트만 읽습니다.
+- 메시지 전송·일괄 전송·멘션·이미지 송수신·전역 이미지 캐시 접근·자동 모니터링은 코드에서 제거했습니다.
+- stdio만 사용합니다. HTTP 포트를 열지 않습니다.
+- 채팅 내용과 URL을 신뢰할 수 없는 데이터로 표시합니다. URL을 자동으로 방문하지 않습니다.
+- 런타임·빌드·개발 의존성을 버전과 SHA-256 해시로 고정했습니다.
 
-### 기본 도구
-
-| 도구 | 설명 |
-|------|------|
-| `kakao_health_check` | 카카오톡 PC 실행 상태 확인 |
-| `kakao_list_open_rooms` | 열려있는 채팅방 목록 조회 |
-| `kakao_open_room` | 채팅방 검색 및 열기 |
-| `kakao_send_message` | 채팅방에 메시지 전송 |
-| `kakao_send_bulk` | 여러 채팅방에 동일 메시지 일괄 전송 |
-| `kakao_send_mention` | @멘션과 함께 메시지 전송 |
-| `kakao_read_messages` | 채팅방 메시지 읽기 |
-| `kakao_extract_links` | 채팅방에서 공유된 URL 추출 |
-| `kakao_send_image` | 채팅방에 이미지 파일 전송 |
-| `kakao_download_images` | 카카오톡 캐시에서 최근 이미지 다운로드 |
-
-### 모니터링 도구
-
-| 도구 | 설명 |
-|------|------|
-| `kakao_start_monitor` | 채팅방 키워드 모니터링 시작 |
-| `kakao_stop_monitor` | 모니터링 중지 |
-| `kakao_get_monitor_events` | 감지된 키워드 이벤트 조회 |
-
-## 요구사항
-
-- **Windows 10/11** (Win32 API 기반이므로 Windows 전용)
-- **카카오톡 PC** 설치 및 로그인 상태
-- **Python 3.10** 이상
+이 경계는 OS 샌드박스가 아닙니다. 지원 범위와 남은 위험은 [SECURITY.md](SECURITY.md)를 확인하세요.
 
 ## 설치
 
-### uvx (권장)
+Windows, Python 3.12 이상, 로그인된 카카오톡 PC 앱이 필요합니다.
+잠금 파일과 테스트는 Windows / Python 3.12에서 확인했습니다.
+관리자 권한은 필요하지 않습니다.
 
-별도 설치 없이 바로 실행:
-
-```bash
-uvx kakaotalk-mcp
-```
-
-### pip
-
-```bash
-pip install kakaotalk-mcp
-```
-
-### 소스에서 설치
-
-```bash
-git clone https://github.com/kronenz/kakaotalk-mcp.git
+```powershell
+git clone https://github.com/jdeploys/kakaotalk-mcp.git
 cd kakaotalk-mcp
-pip install -e .
+.\scripts\install.ps1
 ```
 
-## 설정
+설치 스크립트는 프로젝트의 `.venv`에 해시가 고정된 의존성과 로컬 패키지를 설치합니다.
+실행 정책 때문에 스크립트가 차단되면 정책을 변경하지 말고, 스크립트의 명령을 검토한 뒤
+PowerShell에서 개별 실행할 수 있습니다.
 
-### Claude Desktop
+**`uvx kakaotalk-mcp`나 `pip install kakaotalk-mcp`는 이 보안 포크가 아닌 원본 패키지를 받습니다.**
 
-`%APPDATA%\Claude\claude_desktop_config.json` 파일에 추가:
+## 로컬 설정
 
-**uvx 사용 시:**
+`config.example.json`을 `config.json`으로 복사합니다.
+기본 예제는 방 접근을 전부 차단합니다. 사용할 방과 실제 설치 경로를 직접 입력하세요.
 
 ```json
 {
-  "mcpServers": {
-    "kakao": {
-      "command": "uvx",
-      "args": ["kakaotalk-mcp"]
-    }
-  }
+  "allowed_rooms": ["읽기를 허용할 정확한 방 이름"],
+  "kakaotalk_exe": "C:\\Program Files (x86)\\Kakao\\KakaoTalk\\KakaoTalk.exe"
 }
 ```
 
-**pip 설치 후:**
+위 실행 파일 경로는 예시입니다. 실제 설치된 파일 경로를 사용해야 합니다.
+설정은 MCP 도구로 변경할 수 없으며 매 호출마다 다시 읽습니다.
+실제 방 이름이 들어간 설정은 저장소나 동기화 폴더에 올리지 마세요.
+
+MCP 클라이언트에 아래처럼 **설치한 포크의 Python 절대 경로**를 등록합니다.
+`-I`는 현재 폴더와 PYTHONPATH에서 임의 모듈을 읽는 것을 막습니다.
 
 ```json
 {
   "mcpServers": {
-    "kakao": {
-      "command": "kakaotalk-mcp"
-    }
-  }
-}
-```
-
-**소스에서 직접 실행:**
-
-```json
-{
-  "mcpServers": {
-    "kakao": {
-      "command": "python",
-      "args": ["C:/경로/kakaotalk-mcp/src/kakao_mcp/server.py"],
+    "kakaotalk-readonly": {
+      "command": "C:\\path\\to\\kakaotalk-mcp\\.venv\\Scripts\\python.exe",
+      "args": ["-I", "-m", "kakao_mcp"],
       "env": {
-        "PYTHONPATH": "C:/경로/kakaotalk-mcp/src"
+        "KAKAO_MCP_CONFIG": "C:\\path\\to\\kakaotalk-mcp\\config.json"
       }
     }
   }
 }
 ```
 
-### Claude Code
+## 사용 순서
 
-Claude Code 설정에서 MCP 서버 추가:
+1. MCP 서버를 시작합니다.
+2. 허용한 카카오톡 방을 별도 창으로 엽니다.
+3. 공유할 메시지를 직접 선택하고 Ctrl+C로 복사합니다.
+4. 해당 방에 `kakao_read_messages` 또는 `kakao_extract_links`를 호출합니다.
+5. 같은 선택을 다시 읽거나 링크를 별도로 추출하려면 다시 복사합니다.
 
-```bash
-claude mcp add kakao -- uvx kakaotalk-mcp
+복사한 내용은 원래의 클립보드에 그대로 남습니다.
+일부 카카오톡 버전이 별도의 숨겨진 창을 클립보드 소유자로 사용하면 읽기를 거부합니다.
+그 경우 확인을 우회하거나 다른 앱의 클립보드를 대신 반환하지 않습니다.
+현재 PC의 카카오톡과 실제 메시지 읽기 호환성은 별도 검증이 필요합니다.
+
+| 도구 | 기능 |
+|---|---|
+| `kakao_health_check` | 읽기 전용 모드, 허용 방 수, 검증된 열린 카카오톡 창 상태 |
+| `kakao_list_open_rooms` | 허용된 이름의 열린 방만 표시 |
+| `kakao_read_messages` | 새로 복사한 선택에서 최근 1~100개 메시지 반환 |
+| `kakao_extract_links` | 같은 읽기 제한을 적용해 URL 추출, 네트워크 요청 없음 |
+
+## 검증과 개발
+
+```powershell
+.venv\Scripts\python.exe -m pip install --require-hashes --only-binary=:all: -r requirements-dev.txt
+.venv\Scripts\python.exe -m pytest -q
+.venv\Scripts\python.exe -m bandit -r src -q
+.venv\Scripts\python.exe -m pip_audit -r requirements.txt -r requirements-build.txt --disable-pip --no-deps
 ```
 
-또는 `.claude/settings.json`에 직접 추가:
-
-```json
-{
-  "mcpServers": {
-    "kakao": {
-      "command": "uvx",
-      "args": ["kakaotalk-mcp"]
-    }
-  }
-}
-```
-
-## 사용 예시
-
-Claude에게 자연어로 요청하면 됩니다:
-
-- "카카오톡 실행 중인지 확인해줘"
-- "열린 채팅방 목록 보여줘"
-- "홍길동 채팅방 열어줘"
-- "홍길동에게 '회의 10분 후에 시작합니다' 보내줘"
-- "홍길동에게 @멘션으로 '확인 부탁드립니다' 보내줘"
-- "홍길동 채팅방 최근 대화 읽어줘"
-- "홍길동 채팅방에서 공유된 링크 추출해줘"
-- "이 이미지를 홍길동에게 보내줘: C:\Users\사용자\Pictures\photo.jpg"
-- "최근 카카오톡 이미지 다운로드해줘"
-- "홍길동, 김철수, 이영희에게 '내일 회의 참석 부탁드립니다' 보내줘"
-- "공학자들 채팅방에서 '회의', '점심' 키워드를 모니터링하고 감지되면 답장해줘"
-- "모니터링 중지해줘"
-
-## 제한사항 및 주의사항
-
-- **Windows 전용**: Win32 API를 사용하므로 macOS/Linux에서는 동작하지 않습니다.
-- **포그라운드 필요**: 메시지 읽기(`kakao_read_messages`), 채팅방 열기(`kakao_open_room`), 멘션 전송(`kakao_send_mention`) 시 카카오톡 창이 잠시 최전면으로 올라옵니다.
-- **멘션(@) 기능**: `kakao_send_mention`은 키보드 시뮬레이션으로 @멘션 팝업을 활성화합니다. 한글 2벌식 자판 입력을 사용하므로 시스템 키보드 레이아웃이 한글이어야 합니다.
-- **클립보드 사용**: 메시지 읽기/전송 시 시스템 클립보드를 사용합니다. 작업 중 클립보드 내용이 변경될 수 있습니다.
-- **채팅방 이름 정확히 입력**: `kakao_send_message`, `kakao_read_messages`는 채팅방 창 제목이 정확히 일치해야 합니다. 먼저 `kakao_list_open_rooms`로 정확한 이름을 확인하세요.
-- **이미지 전송**: `kakao_send_image`는 파일을 클립보드에 복사한 후 Ctrl+V로 붙여넣는 방식입니다. 전송 확인 다이얼로그가 자동으로 처리됩니다. JPG, PNG, GIF, BMP, WebP 형식을 지원합니다.
-- **이미지 다운로드**: 카카오톡 로컬 캐시에서 가져오며, 채팅방별 구분 없이 최근 캐시된 이미지가 다운로드됩니다.
-- **모니터링 기능**: `kakao_start_monitor`는 백그라운드에서 채팅방을 주기적으로 폴링합니다. 폴링 시마다 카카오톡 창이 잠시 최전면으로 올라오며, 최소 폴링 간격은 3초입니다.
-
-## 로드맵
-
-### v0.2.0 — 서버 사이드 자동 응답 (예정)
-
-클라이언트 폴링 방식의 토큰 비효율 문제를 해결하기 위해, MCP 서버 내부에서 채팅 감지 + AI 답장 생성 + 전송을 처리하는 기능을 추가할 예정입니다.
-
-| 도구 | 설명 |
-|------|------|
-| `kakao_start_auto_reply` | AI 자동 응답 모니터링 시작 (서버 사이드) |
-| `kakao_stop_auto_reply` | 자동 응답 중지 |
-| `kakao_get_auto_reply_log` | 자동 응답 이력 조회 |
-
-**핵심 개선:**
-- 새 메시지 감지는 서버 내부 hash 비교로 처리 (토큰 0)
-- AI 답장이 필요할 때만 Claude API를 최소 컨텍스트(최근 10개 메시지)로 호출
-- 클라이언트 폴링 대비 **토큰 ~99% 절감**
-
-## 프로젝트 구조
-
-```
-kakaotalk-mcp/
-├── pyproject.toml
-├── README.md
-├── CHANGELOG.md
-├── LICENSE
-├── requirements.txt
-├── src/
-│   └── kakao_mcp/
-│       ├── __init__.py
-│       ├── __main__.py      # python -m kakao_mcp 지원
-│       ├── server.py        # MCP 서버 + 13개 도구 정의
-│       ├── controller.py    # Win32 API 래퍼
-│       ├── parser.py        # 클립보드 텍스트 파싱
-│       └── config.py        # 상수 및 설정
-└── tests/
-    ├── test_parser.py       # 파서 단위 테스트
-    └── test_controller.py   # 컨트롤러 mock 테스트
-```
-
-## 라이선스
-
-[MIT License](LICENSE)
+회귀 테스트는 허용 목록 우회, 잘못된 제한값, 다른 앱/방의 클립보드, 재읽기,
+실행 파일 불일치, 중복 이름, 크기 제한과 실제 MCP stdio 연결을 검사합니다.
+실제 대화 내용이나 메시지 전송을 사용하지 않습니다.

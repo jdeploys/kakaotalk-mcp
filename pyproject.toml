@@ -1,13 +1,13 @@
 [build-system]
-requires = ["hatchling"]
+requires = ["hatchling==1.33.0"]
 build-backend = "hatchling.build"
 
 [project]
-name = "kakaotalk-mcp"
-version = "0.2.0"
-description = "MCP Server for KakaoTalk PC automation via Win32 API"
+name = "kakaotalk-mcp-secure"
+version = "0.3.0"
+description = "Read-only, allowlisted KakaoTalk clipboard MCP for Windows"
 readme = "README.md"
-requires-python = ">=3.10"
+requires-python = ">=3.12"
 license = {text = "MIT"}
 authors = [{name = "kronenz"}]
 keywords = ["mcp", "kakaotalk", "automation", "win32", "claude"]
@@ -18,17 +18,17 @@ classifiers = [
     "Topic :: Communications :: Chat",
 ]
 dependencies = [
-    "mcp[cli]>=1.3.0",
-    "pywin32>=306",
+    "mcp==1.30.0",
+    "pywin32==312",
 ]
 
 [project.urls]
-Homepage = "https://github.com/kronenz/kakaotalk-mcp"
-Repository = "https://github.com/kronenz/kakaotalk-mcp"
-Issues = "https://github.com/kronenz/kakaotalk-mcp/issues"
+Homepage = "https://github.com/jdeploys/kakaotalk-mcp"
+Repository = "https://github.com/jdeploys/kakaotalk-mcp"
+Issues = "https://github.com/jdeploys/kakaotalk-mcp/issues"
 
 [project.scripts]
-kakaotalk-mcp = "kakao_mcp.server:main"
+kakaotalk-mcp-secure = "kakao_mcp.server:main"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/kakao_mcp"]
