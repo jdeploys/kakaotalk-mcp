@@ -14,7 +14,8 @@ jobs:
         with:
           python-version: '3.12'
       - name: Install hashed dependencies
-        run: python -m pip install --require-hashes --only-binary=:all: -r requirements-dev.txt
+        run: >-
+          python -m pip install --require-hashes --only-binary=:all: -r requirements-dev.txt
       - name: Install local package without resolving dependencies
         run: python -m pip install --no-deps --no-build-isolation .
       - name: Test policies and actual MCP stdio handshake
