@@ -12,20 +12,25 @@ def windows(monkeypatch):
     for name in ("win32gui", "win32api", "win32process", "win32clipboard", "_kernel32"):
         mocks[name] = MagicMock()
         monkeypatch.setattr(controller, name, mocks[name])
-    monkeypatch.setattr(controller, "_last_sequence", 10)
+    mocks["win32process"].GetWindowThreadProcessId.return_value = (1, 2)
+    mocks["win32gui"].FindWindow.return_value = 0
     return mocks
 
 
 @pytest.fixture
 def copied_chat(monkeypatch, windows):
     monkeypatch.setattr(controller, "find_chat_window", lambda *args: 123)
+    monkeypatch.setattr(controller, "_find_message_list", lambda *args: 124)
     monkeypatch.setattr(controller, "_trusted_window", lambda *args: True)
     gui = windows["win32gui"]
     gui.GetAncestor.return_value = 123
     gui.GetWindowText.return_value = "Allowed"
     gui.GetClassName.return_value = config.KAKAO_CHAT_WINDOW_CLASS
     clip = windows["win32clipboard"]
-    clip.GetClipboardSequenceNumber.return_value = 11
+    clip.GetClipboardSequenceNumber.return_value = 10
+    def copy(*_):
+        clip.GetClipboardSequenceNumber.return_value += 1
+    monkeypatch.setattr(controller, "_copy_chat_selection", MagicMock(side_effect=copy))
     clip.GetClipboardOwner.return_value = 124
     clip.IsClipboardFormatAvailable.return_value = True
     clip.GetClipboardData.return_value = "[Alice] [오전 10:00] Hello"
@@ -33,20 +38,20 @@ def copied_chat(monkeypatch, windows):
     return clip
 
 
-def test_verified_copy_is_read_once_and_not_modified(copied_chat):
+def test_each_read_automatically_copies_fresh_chat(copied_chat):
     first = controller.read_chat_messages("Allowed", "trusted.exe")
     second = controller.read_chat_messages("Allowed", "trusted.exe")
     assert first["success"] and "Hello" in first["raw_text"]
-    assert not second["success"]
-    copied_chat.GetClipboardData.assert_called_once()
+    assert second["success"]
+    assert copied_chat.GetClipboardData.call_count == 2
+    assert controller._copy_chat_selection.call_count == 2
     copied_chat.EmptyClipboard.assert_not_called()
     copied_chat.SetClipboardData.assert_not_called()
     assert copied_chat.CloseClipboard.call_count == 2
 
 
-@pytest.mark.parametrize("sequence", [10, None])
-def test_startup_or_replayed_clipboard_never_read(copied_chat, monkeypatch, sequence):
-    monkeypatch.setattr(controller, "_last_sequence", sequence)
+def test_failed_copy_never_returns_stale_clipboard(copied_chat):
+    controller._copy_chat_selection.side_effect = None
     copied_chat.GetClipboardSequenceNumber.return_value = 10
     assert not controller.read_chat_messages("Allowed", "trusted.exe")["success"]
     copied_chat.GetClipboardData.assert_not_called()
@@ -83,7 +88,7 @@ def test_nontext_clipboard_rejected(copied_chat):
 
 
 def test_clipboard_race_fails_closed(copied_chat):
-    copied_chat.GetClipboardSequenceNumber.side_effect = [11, 12]
+    copied_chat.GetClipboardSequenceNumber.side_effect = [10, 11, 12]
     result = controller.read_chat_messages("Allowed", "trusted.exe")
     assert not result["success"] and "raw_text" not in result
 
