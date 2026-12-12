@@ -95,7 +95,7 @@ def test_search_includes_closed_allowed_rooms_only(policy_file):
 def test_tool_permissions():
     tools = asyncio.run(server.app.list_tools())
     assert {tool.name for tool in tools} == {
-        "kakao_health_check", "kakao_list_open_rooms", "kakao_search_rooms", "kakao_read_messages", "kakao_extract_links",
+        "kakao_health_check", "kakao_list_open_rooms", "kakao_search_rooms", "kakao_get_unread_count", "kakao_read_messages", "kakao_extract_links",
         "kakao_send_message"}
     for tool in tools:
         if tool.name == "kakao_send_message":

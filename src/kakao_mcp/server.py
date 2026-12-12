@@ -7,7 +7,7 @@ from mcp.server.fastmcp import FastMCP
 from mcp.types import ToolAnnotations
 from pydantic import Field
 
-from kakao_mcp import config, controller, parser, sender
+from kakao_mcp import config, controller, parser, rooms, sender
 
 app = FastMCP(
     "kakaotalk-mcp-secure",
@@ -76,6 +76,19 @@ def kakao_search_rooms(query: str) -> dict:
                 "source": "allowed_rooms", "untrusted_content": True}
     except Exception:
         return {"error": "Unable to verify allowed rooms."}
+
+
+@app.tool(annotations=READ_ONLY)
+async def kakao_get_unread_count(room_name: str) -> dict:
+    """Estimate a visible allowed room's badge before opening. Null means unknown."""
+    try:
+        _, _, _, count = await rooms.locate(room_name, config.load_policy())
+        return {"room_name": room_name, "unread_count": count, "source": "visible_badge",
+                "estimated": True, "untrusted_content": True}
+    except config.PolicyError as exc:
+        return {"error": str(exc), "unread_count": None}
+    except Exception:
+        return {"error": "Cannot verify the visible chat badge.", "unread_count": None}
 
 
 def _read(room_name: str, max_messages: int) -> dict:
