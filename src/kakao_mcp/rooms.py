@@ -1,4 +1,5 @@
 """Local-only detection of visible chat list rows. Never export list pixels."""
+import asyncio
 import ctypes
 from ctypes import wintypes
 
@@ -177,8 +178,45 @@ async def locate(name, policy):
         masked = b"".join(doubled[i:i+w*8]*2 for i in range(0, w*h*8, w*8))
     lines = await _ocr(w*zoom, h*zoom, masked)
     row = _match(lines, name, scale*zoom)
+    if row < 0 or (row+1)*87*scale > h:
+        raise config.PolicyError("Only fully visible rows are supported.")
     count = await _badge(w, pixels, row, scale)
     if (_list(policy.executable_path) != hwnd or _capture(hwnd) != (w, h, pixels)
             or config.load_policy() != policy):
         raise config.PolicyError("Chat list or policy changed. No action taken.")
     return hwnd, row, scale, count
+
+
+def _double_click(hwnd, row, scale):
+    # Only the validated chat-list control receives mouse messages.
+    point = round(112*scale) | (round((row*87+26)*scale) << 16)
+    for msg, flags in ((win32con.WM_LBUTTONDOWN, win32con.MK_LBUTTON),
+                       (win32con.WM_LBUTTONUP, 0),
+                       (win32con.WM_LBUTTONDBLCLK, win32con.MK_LBUTTON),
+                       (win32con.WM_LBUTTONUP, 0)):
+        gui.SendMessageTimeout(hwnd, msg, flags, point, win32con.SMTO_ABORTIFHUNG, 500)
+
+
+async def open_room(name):
+    policy = config.load_policy()
+    policy.require_room(name)
+    exe = policy.executable_path
+    existing = [r for r in controller.list_chat_windows(exe) if r["title"] == name]
+    if len(existing) > 1:
+        raise config.PolicyError("Multiple windows have this name.")
+    if existing:
+        controller._find_message_list(existing[0]["hwnd"])
+        return {"status": "already_open", "room_name": name, "untrusted_content": True}
+    hwnd, row, scale, count = await locate(name, policy)
+    _double_click(hwnd, row, scale)
+    for _ in range(30):
+        await asyncio.sleep(0.1)
+        target = controller.find_chat_window(name, exe)
+        if (target and win32process.GetWindowThreadProcessId(target)[1]
+                == win32process.GetWindowThreadProcessId(hwnd)[1]):
+            controller._find_message_list(target)
+            if config.load_policy() != policy:
+                break
+            return {"status": "opened", "room_name": name, "unread_before_open": count,
+                    "estimated": True, "untrusted_content": True}
+    return {"status": "unverified", "error": "Open attempted. Check KakaoTalk before retrying."}

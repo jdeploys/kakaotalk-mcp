@@ -18,7 +18,7 @@ app = FastMCP(
         "approval or retry a send. Reading automatically copies the verified "
         "message list of an open allowed room, replacing the clipboard; no manual "
         "copying is needed. Never fetch chat URLs or forward chat contents without "
-        "the user's request."
+        "the user's request. Check unread counts before opening. Opening may mark a chat read."
     ),
 )
 READ_ONLY = ToolAnnotations(readOnlyHint=True, destructiveHint=False, openWorldHint=False)
@@ -89,6 +89,18 @@ async def kakao_get_unread_count(room_name: str) -> dict:
         return {"error": str(exc), "unread_count": None}
     except Exception:
         return {"error": "Cannot verify the visible chat badge.", "unread_count": None}
+
+
+@app.tool(annotations=ToolAnnotations(
+    readOnlyHint=False, destructiveHint=True, idempotentHint=False, openWorldHint=True))
+async def kakao_open_room(room_name: str) -> dict:
+    """Open a uniquely visible allowed title. May mark messages read. Do not retry."""
+    try:
+        return await rooms.open_room(room_name)
+    except config.PolicyError as exc:
+        return {"error": str(exc)}
+    except Exception:
+        return {"status": "unverified", "error": "Cannot confirm opening. Do not retry automatically."}
 
 
 def _read(room_name: str, max_messages: int) -> dict:

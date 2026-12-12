@@ -22,7 +22,7 @@ def test_stdio_startup_and_default_denials(tmp_path):
                 await session.initialize()
                 listed = await session.list_tools()
                 assert {tool.name for tool in listed.tools} == {
-                    "kakao_health_check", "kakao_list_open_rooms", "kakao_search_rooms", "kakao_get_unread_count",
+                    "kakao_health_check", "kakao_list_open_rooms", "kakao_open_room", "kakao_search_rooms", "kakao_get_unread_count",
                     "kakao_read_messages", "kakao_extract_links", "kakao_send_message"}
                 health = await session.call_tool("kakao_health_check", {})
                 health_data = json.loads(health.content[0].text)
