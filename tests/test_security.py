@@ -96,9 +96,12 @@ def test_tool_permissions():
     tools = asyncio.run(server.app.list_tools())
     assert {tool.name for tool in tools} == {
         "kakao_health_check", "kakao_list_open_rooms", "kakao_open_room", "kakao_search_rooms", "kakao_get_unread_count", "kakao_read_messages", "kakao_extract_links",
-        "kakao_send_message"}
+        "kakao_reply_once", "kakao_send_message"}
     for tool in tools:
-        if tool.name == "kakao_open_room":
+        if tool.name == "kakao_reply_once":
+            assert tool.annotations.destructiveHint and not tool.annotations.readOnlyHint
+            assert not tool.annotations.idempotentHint
+        elif tool.name == "kakao_open_room":
             assert tool.annotations.destructiveHint and not tool.annotations.readOnlyHint
             assert set(tool.inputSchema["properties"]) == {"room_name"}
         elif tool.name == "kakao_send_message":

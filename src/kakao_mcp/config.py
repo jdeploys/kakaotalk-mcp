@@ -21,6 +21,8 @@ class Policy:
     allowed_rooms: frozenset[str] = frozenset()
     executable_path: str = ""
     send_enabled: bool = False
+    reply_sender: str = ""
+    reply_until: int = 0
 
     def require_room(self, room_name: str) -> None:
         if not isinstance(room_name, str) or room_name not in self.allowed_rooms:
@@ -51,7 +53,7 @@ def load_policy() -> Policy:
         data = json.loads(raw.decode("utf-8-sig"))
         required = {"allowed_rooms", "kakaotalk_exe"}
         if (not isinstance(data, dict) or not required <= set(data)
-                or set(data) - required - {"send_enabled"}):
+                or set(data) - required - {"send_enabled", "reply_to"}):
             raise ValueError("Unknown or missing config keys")
         send_enabled = data.get("send_enabled", False)
         if type(send_enabled) is not bool:
@@ -73,6 +75,15 @@ def load_policy() -> Policy:
         exe = _local_absolute_path(executable)
         if exe.name.casefold() != "kakaotalk.exe":
             raise ValueError("Unexpected executable")
+        if "reply_to" in data:
+            rule = data["reply_to"]
+            if (not send_enabled or len(rooms) != 1 or not isinstance(rule, dict)
+                    or set(rule) != {"room", "sender", "until"} or rule["room"] != rooms[0]
+                    or not isinstance(rule["sender"], str) or not rule["sender"].strip()
+                    or len(rule["sender"]) > 100 or rule["sender"] == "*"
+                    or not rule["sender"].isprintable() or type(rule["until"]) is not int):
+                raise ValueError("Invalid scoped reply policy")
+            return Policy(frozenset(rooms), str(exe), True, rule["sender"], rule["until"])
         return Policy(frozenset(rooms), str(exe), send_enabled)
     except (ValueError, OSError, RuntimeError, TypeError) as exc:
         raise PolicyError("Invalid local policy; access denied. Check SECURITY.md.") from exc

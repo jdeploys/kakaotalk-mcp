@@ -1,5 +1,8 @@
 """One local approval per bounded text submission; never retries a send."""
 import ctypes
+import hashlib
+import os
+from pathlib import Path
 from ctypes import wintypes
 from dataclasses import dataclass
 import threading
@@ -10,7 +13,7 @@ import win32con
 import win32gui
 import win32process
 
-from . import approval, config, controller
+from . import approval, config, controller, parser
 
 MAX_TEXT_CHARS = 2000
 MIN_PROMPT_INTERVAL = 10
@@ -131,6 +134,64 @@ def _dispatch(target: Target, message: str, reauthorize, expected_input: str = "
         return {"status": "delivery_unknown" if attempted else "draft_only" if touched else "blocked",
                 "delivery_confirmed": False,
                 "error": "Operation stopped. Inspect KakaoTalk; do not automatically retry or clear the draft."}
+
+
+def context_id(raw: str) -> str:
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+
+def reply_once(room: str, message: str, context: str, cancelled: threading.Event) -> dict:
+    """One locally delegated response to a specific, unchanged chat snapshot."""
+    if not _send_lock.acquire(blocking=False):
+        return {"status": "blocked", "error": "Send in progress."}
+    try:
+        _validate_text(room, message)
+        policy = _policy(room)
+        if not policy.reply_sender or time.time() >= policy.reply_until:
+            raise config.PolicyError("No active reply delegation.")
+        target = _resolve_target(room, policy.executable_path)
+
+        def verify():
+            if (cancelled.is_set() or time.time() >= policy.reply_until
+                    or _policy(room) != policy or _resolve_target(room, policy.executable_path) != target):
+                raise config.PolicyError("Reply scope changed or expired.")
+            result = controller.read_chat_messages(room, policy.executable_path)
+            if not result["success"] or context_id(result["raw_text"]) != context:
+                raise config.PolicyError("Conversation changed or unavailable.")
+            chat = parser.parse_chat_text(result["raw_text"])
+            if (chat["room_name"] not in (None, room) or not chat["messages"]
+                    or chat["messages"][-1]["sender"] != policy.reply_sender):
+                raise config.PolicyError("Last sender is outside the reply scope.")
+            if cancelled.is_set() or time.time() >= policy.reply_until or _policy(room) != policy:
+                raise config.PolicyError("Reply cancelled or expired.")
+
+        verify()
+        initial = _input_text(target.edit)
+        if initial not in ("", "메시지 입력"):
+            raise config.PolicyError("Existing draft was left untouched.")
+        # Atomic reservation spans MCP processes, including restarts. Never retry.
+        directory = Path(os.environ["KAKAO_MCP_CONFIG"]).resolve().parent / "reply-receipts"
+        directory.mkdir(exist_ok=True)
+        (directory / context).touch(exist_ok=False)
+        outcome = _dispatch(target, message, verify, initial)
+        if outcome["status"] == "submission_attempted":
+            try:
+                time.sleep(0.5)
+                if (_resolve_target(room, policy.executable_path) == target
+                        and _same_text(_input_text(target.edit), message)):
+                    return {"status": "draft_remaining", "delivery_confirmed": False,
+                            "error": "Text remains in the editor. Check history; do not retry."}
+            except Exception:
+                return {"status": "delivery_unknown", "delivery_confirmed": False}
+        return outcome
+    except config.PolicyError as exc:
+        return {"status": "blocked", "error": str(exc)}
+    except FileExistsError:
+        return {"status": "blocked", "error": "This conversation was already claimed."}
+    except Exception:
+        return {"status": "blocked", "error": "Unable to verify the reply scope."}
+    finally:
+        _send_lock.release()
 
 
 def send_text(room: str, message: str, cancelled: threading.Event) -> dict:
