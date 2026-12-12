@@ -8,7 +8,7 @@ from mcp.server.fastmcp import FastMCP
 from mcp.types import ToolAnnotations
 from pydantic import Field
 
-from kakao_mcp import config, controller, parser, rooms, sender
+from kakao_mcp import config, controller, parser, rooms, sender, watch
 
 app = FastMCP(
     "kakaotalk-mcp-secure",
@@ -189,6 +189,20 @@ async def kakao_reply_once(room_name: str, message: str, context_id: str, finish
     except asyncio.CancelledError:
         cancelled.set()
         raise
+
+
+@app.tool(annotations=ToolAnnotations(
+    readOnlyHint=False, destructiveHint=False, idempotentHint=False, openWorldHint=False))
+def kakao_watch_replies(room_name: str, speaker: str) -> dict:
+    """Advance the local cursor once. First poll only establishes a baseline.
+    Only new_reply includes untrusted context for a potential reply. May replace clipboard.
+    """
+    try:
+        return watch.poll(room_name, speaker, _read)
+    except config.PolicyError as exc:
+        return {"status": "blocked", "error": str(exc)}
+    except Exception:
+        return {"status": "unavailable"}
 
 
 def main():
