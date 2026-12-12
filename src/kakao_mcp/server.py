@@ -61,6 +61,23 @@ def kakao_list_open_rooms() -> dict:
         return {"error": "Unable to verify allowed rooms. No content was returned."}
 
 
+@app.tool(annotations=READ_ONLY)
+def kakao_search_rooms(query: str) -> dict:
+    """Search configured names, including closed rooms. This does not open chats."""
+    if not query.strip() or len(query) > 200:
+        return {"error": "Enter a non-empty room name or substring (1..200 characters)."}
+    try:
+        policy = config.load_policy()
+        matches = sorted(n for n in policy.allowed_rooms if query.strip().casefold() in n.casefold())
+        if not matches:
+            return {"rooms": []}
+        titles = [w["title"] for w in controller.list_chat_windows(policy.executable_path)]
+        return {"rooms": [{"room_name": n, "open_windows": titles.count(n)} for n in matches],
+                "source": "allowed_rooms", "untrusted_content": True}
+    except Exception:
+        return {"error": "Unable to verify allowed rooms."}
+
+
 def _read(room_name: str, max_messages: int) -> dict:
     limit = config.validate_limit(max_messages)
     policy = config.load_policy()

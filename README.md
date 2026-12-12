@@ -120,6 +120,7 @@ Enter/Escape, 취소, 창 닫기, 120초 시간 초과와 MCP 요청 취소는 �
 | 도구 | 기능 |
 |---|---|
 | `kakao_health_check` | 읽기 전용/직접 승인 모드, 전송 활성화 여부, 허용 방 수, 검증된 열린 창 상태 |
+| `kakao_search_rooms(query)` | 닫힌 방을 포함해 허용 목록에서 부분 이름 검색, 열린 창 수 표시. 실제 방 존재 여부는 별도 확인 필요 |
 | `kakao_list_open_rooms` | 허용된 이름의 열린 방만 표시 |
 | `kakao_read_messages` | 허용된 열린 방을 자동으로 읽어 최근 1~100개 메시지 반환 |
 | `kakao_extract_links` | 같은 읽기 제한을 적용해 URL 추출, 네트워크 요청 없음 |

@@ -85,10 +85,17 @@ def test_room_listing_hides_unapproved_and_duplicate_names(policy_file):
         assert server.kakao_list_open_rooms() == {"rooms": []}
 
 
-def test_four_read_tools_and_one_approval_gated_send_are_registered():
+def test_search_includes_closed_allowed_rooms_only(policy_file):
+    with patch.object(server.controller, "list_chat_windows", return_value=[{"title": "Disallowed"}]):
+        assert server.kakao_search_rooms("LOW")["rooms"] == [{"room_name": "Allowed", "open_windows": 0}]
+        assert server.kakao_search_rooms("Disallowed") == {"rooms": []}
+        assert "error" in server.kakao_search_rooms(" ")
+
+
+def test_tool_permissions():
     tools = asyncio.run(server.app.list_tools())
     assert {tool.name for tool in tools} == {
-        "kakao_health_check", "kakao_list_open_rooms", "kakao_read_messages", "kakao_extract_links",
+        "kakao_health_check", "kakao_list_open_rooms", "kakao_search_rooms", "kakao_read_messages", "kakao_extract_links",
         "kakao_send_message"}
     for tool in tools:
         if tool.name == "kakao_send_message":
