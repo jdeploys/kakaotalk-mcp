@@ -1,4 +1,4 @@
-"""One local approval per bounded text submission; never retries a send."""
+"""Scoped replies with a verified conversation and editor."""
 import ctypes
 import hashlib
 import os
@@ -13,12 +13,10 @@ import win32con
 import win32gui
 import win32process
 
-from . import approval, config, controller, parser
+from . import config, controller, parser
 
 MAX_TEXT_CHARS = 2000
-MIN_PROMPT_INTERVAL = 10
 _send_lock = threading.Lock()
-_last_prompt = float("-inf")
 _user32 = ctypes.WinDLL("user32", use_last_error=True)
 _send_message = _user32.SendMessageTimeoutW
 _send_message.argtypes = [wintypes.HWND, wintypes.UINT, ctypes.c_size_t,
@@ -51,8 +49,8 @@ def _validate_text(room: str, message: str) -> None:
 def _policy(room: str) -> config.Policy:
     policy = config.load_policy()
     policy.require_room(room)
-    if not policy.send_enabled:
-        raise config.PolicyError("Text sending is disabled in the local configuration.")
+    if not policy.send_enabled or policy.reply_room != room:
+        raise config.PolicyError("No reply policy for this room.")
     return policy
 
 
@@ -114,7 +112,10 @@ def _dispatch(target: Target, message: str, reauthorize, expected_input: str = "
                 return {"status": "blocked", "error": "Existing draft was left untouched."}
             buffer = ctypes.create_unicode_buffer(message)
             touched = True
-            _message(target.edit, win32con.WM_SETTEXT, 0, ctypes.addressof(buffer))
+            # RichEdit WM_SETTEXT can leave Kakao's Send button disabled.
+            # Replace as an edit so the parent receives its change notification.
+            _message(target.edit, win32con.EM_SETSEL, 0, -1)
+            _message(target.edit, win32con.EM_REPLACESEL, 1, ctypes.addressof(buffer))
             if not _same_text(_input_text(target.edit), message):
                 return {"status": "draft_only", "error": "Input does not match approved text. Inspect the draft; no send key issued."}
             reauthorize()
@@ -140,7 +141,7 @@ def context_id(raw: str) -> str:
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
 
-def reply_once(room: str, message: str, context: str, cancelled: threading.Event) -> dict:
+def reply_once(room: str, message: str, context: str, cancelled: threading.Event, *, finish_draft=False) -> dict:
     """One locally delegated response to a specific, unchanged chat snapshot."""
     if not _send_lock.acquire(blocking=False):
         return {"status": "blocked", "error": "Send in progress."}
@@ -167,16 +168,31 @@ def reply_once(room: str, message: str, context: str, cancelled: threading.Event
 
         verify()
         initial = _input_text(target.edit)
-        if initial not in ("", "메시지 입력"):
+        if finish_draft:
+            if initial != message:
+                raise config.PolicyError("The pending draft must match exactly.")
+        elif initial not in ("", "메시지 입력"):
             raise config.PolicyError("Existing draft was left untouched.")
         # Atomic reservation spans MCP processes, including restarts. Never retry.
         directory = Path(os.environ["KAKAO_MCP_CONFIG"]).resolve().parent / "reply-receipts"
         directory.mkdir(exist_ok=True)
-        (directory / context).touch(exist_ok=False)
+        receipt = directory / context
+        if finish_draft:
+            if not receipt.is_file():
+                raise config.PolicyError("No earlier submission for this conversation.")
+            receipt = directory / (context + ".finish")
+        receipt.touch(exist_ok=False)
         outcome = _dispatch(target, message, verify, initial)
         if outcome["status"] == "submission_attempted":
             try:
                 time.sleep(0.5)
+                latest = controller.read_chat_messages(room, policy.executable_path)
+                if latest["success"] and context_id(latest["raw_text"]) != context:
+                    parsed = parser.parse_chat_text(latest["raw_text"])
+                    if (parsed["room_name"] in (None, room) and parsed["messages"]
+                            and parsed["messages"][-1]["text"] == message
+                            and parsed["messages"][-1]["sender"] != policy.reply_sender):
+                        return {"status": "visible_in_history", "delivery_confirmed": False}
                 if (_resolve_target(room, policy.executable_path) == target
                         and _same_text(_input_text(target.edit), message)):
                     return {"status": "draft_remaining", "delivery_confirmed": False,
@@ -190,45 +206,5 @@ def reply_once(room: str, message: str, context: str, cancelled: threading.Event
         return {"status": "blocked", "error": "This conversation was already claimed."}
     except Exception:
         return {"status": "blocked", "error": "Unable to verify the reply scope."}
-    finally:
-        _send_lock.release()
-
-
-def send_text(room: str, message: str, cancelled: threading.Event) -> dict:
-    global _last_prompt
-    if not _send_lock.acquire(blocking=False):
-        return {"status": "blocked", "error": "Another approval or send is already in progress."}
-    try:
-        _validate_text(room, message)
-        policy = _policy(room)
-        target = _resolve_target(room, policy.executable_path)
-        if cancelled.is_set():
-            return {"status": "cancelled"}
-        initial = _input_text(target.edit)
-        if initial not in ("", "메시지 입력"):
-            return {"status": "blocked", "error": "Existing draft was left untouched."}
-        started = time.monotonic()
-        if started - _last_prompt < MIN_PROMPT_INTERVAL:
-            return {"status": "blocked", "error": "Approval requests are limited to one per 10 seconds."}
-        _last_prompt = started
-        options = {"replace_prompt": True} if initial else {}
-        if not approval.confirm_send(room, message, cancelled, **options):
-            return {"status": "cancelled", "message": "No text was inserted or sent."}
-
-        def reauthorize():
-            if cancelled.is_set() or time.monotonic() - started >= approval.APPROVAL_TIMEOUT_SECONDS:
-                raise config.PolicyError("Approval was cancelled or expired.")
-            current = _policy(room)
-            if current.executable_path != target.executable:
-                raise config.PolicyError("Configured executable changed.")
-            if _resolve_target(room, current.executable_path) != target:
-                raise config.PolicyError("Chat window changed after approval.")
-
-        reauthorize()
-        return _dispatch(target, message, reauthorize, initial)
-    except config.PolicyError as exc:
-        return {"status": "blocked", "error": str(exc)}
-    except Exception:
-        return {"status": "blocked", "error": "Unable to obtain local approval or verify the target. No send attempted."}
     finally:
         _send_lock.release()

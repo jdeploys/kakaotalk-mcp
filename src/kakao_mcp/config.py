@@ -23,6 +23,7 @@ class Policy:
     send_enabled: bool = False
     reply_sender: str = ""
     reply_until: int = 0
+    reply_room: str = ""
 
     def require_room(self, room_name: str) -> None:
         if not isinstance(room_name, str) or room_name not in self.allowed_rooms:
@@ -77,13 +78,15 @@ def load_policy() -> Policy:
             raise ValueError("Unexpected executable")
         if "reply_to" in data:
             rule = data["reply_to"]
-            if (not send_enabled or len(rooms) != 1 or not isinstance(rule, dict)
-                    or set(rule) != {"room", "sender", "until"} or rule["room"] != rooms[0]
+            if (not send_enabled or not isinstance(rule, dict)
+                    or set(rule) not in ({"room", "sender"}, {"room", "sender", "until"})
+                    or rule["room"] not in rooms
                     or not isinstance(rule["sender"], str) or not rule["sender"].strip()
                     or len(rule["sender"]) > 100 or rule["sender"] == "*"
-                    or not rule["sender"].isprintable() or type(rule["until"]) is not int):
+                    or not rule["sender"].isprintable() or type(rule.get("until", 0)) is not int):
                 raise ValueError("Invalid scoped reply policy")
-            return Policy(frozenset(rooms), str(exe), True, rule["sender"], rule["until"])
+            return Policy(frozenset(rooms), str(exe), True, rule["sender"],
+                          rule.get("until", 2**63 - 1), rule["room"])
         return Policy(frozenset(rooms), str(exe), send_enabled)
     except (ValueError, OSError, RuntimeError, TypeError) as exc:
         raise PolicyError("Invalid local policy; access denied. Check SECURITY.md.") from exc

@@ -11,7 +11,7 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Locked dependency installation failed.' }
     & .\.venv\Scripts\python.exe -m pip install --no-deps --no-build-isolation .
     if ($LASTEXITCODE -ne 0) { throw 'Local package installation failed.' }
-    Write-Output 'Installed the security fork. Text sending requires local configuration and approval for each message. No client configuration was changed.'
+    Write-Output 'Installed the security fork. Text sending requires a configured room and last sender. No client configuration was changed.'
 }
 finally {
     Pop-Location

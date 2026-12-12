@@ -4,8 +4,8 @@ build-backend = "hatchling.build"
 
 [project]
 name = "kakaotalk-mcp-secure"
-version = "0.6.0"
-description = "Allowlisted KakaoTalk MCP with local approval for each text send"
+version = "0.7.0"
+description = "Allowlisted KakaoTalk MCP with room and sender scoped replies"
 readme = "README.md"
 requires-python = ">=3.12"
 license = {text = "MIT"}

@@ -5,7 +5,7 @@ from unittest.mock import Mock
 
 import pytest
 
-from kakao_mcp import sender
+from kakao_mcp import config, sender
 
 
 @pytest.fixture
@@ -61,7 +61,14 @@ def test_invalid_scope(scope, case):
     if case == "expired":
         data["reply_to"]["until"] = 1
     if case == "extra_room":
+        del data["reply_to"]["until"]
         data["allowed_rooms"].append("Other")
+        path.write_text(json.dumps(data))
+        assert config.load_policy().reply_room == "Room"
+        assert reply(raw, "Other")["status"] == "blocked"
+        dispatch.assert_not_called()
+        assert reply(raw)["status"] == "submission_attempted"
+        return
     if case == "wrong_room":
         data["reply_to"]["room"] = "Other"
     if case == "disabled":
@@ -71,3 +78,19 @@ def test_invalid_scope(scope, case):
     path.write_text(json.dumps(data))
     assert reply(raw)["status"] == "blocked"
     dispatch.assert_not_called()
+
+
+
+def test_finish_requires_prior_attempt_and_exact_draft(scope, monkeypatch):
+    path, _, _, dispatch, raw = scope
+    monkeypatch.setattr(sender, "_input_text", lambda edit: "hi")
+    def finish():
+        return sender.reply_once("Room", "hi", sender.context_id(raw), threading.Event(), finish_draft=True)
+    assert finish()["status"] == "blocked"
+    (path.parent / "reply-receipts" / sender.context_id(raw)).touch()
+    monkeypatch.setattr(sender, "_input_text", lambda edit: "other")
+    assert finish()["status"] == "blocked"
+    monkeypatch.setattr(sender, "_input_text", lambda edit: "hi")
+    assert finish()["status"] == "draft_remaining"
+    assert finish()["status"] == "blocked"
+    dispatch.assert_called_once()
