@@ -101,13 +101,13 @@ def _same_text(actual: str, expected: str) -> bool:
     return actual.replace("\r\n", "\n") == expected
 
 
-def _dispatch(target: Target, message: str, reauthorize) -> dict:
+def _dispatch(target: Target, message: str, reauthorize, expected_input: str = "") -> dict:
     touched = False
     attempted = False
     try:
         with controller._lock:
             reauthorize()
-            if _input_text(target.edit):
+            if _input_text(target.edit) != expected_input:
                 return {"status": "blocked", "error": "Existing draft was left untouched."}
             buffer = ctypes.create_unicode_buffer(message)
             touched = True
@@ -143,13 +143,15 @@ def send_text(room: str, message: str, cancelled: threading.Event) -> dict:
         target = _resolve_target(room, policy.executable_path)
         if cancelled.is_set():
             return {"status": "cancelled"}
-        if _input_text(target.edit):
+        initial = _input_text(target.edit)
+        if initial not in ("", "메시지 입력"):
             return {"status": "blocked", "error": "Existing draft was left untouched."}
         started = time.monotonic()
         if started - _last_prompt < MIN_PROMPT_INTERVAL:
             return {"status": "blocked", "error": "Approval requests are limited to one per 10 seconds."}
         _last_prompt = started
-        if not approval.confirm_send(room, message, cancelled):
+        options = {"replace_prompt": True} if initial else {}
+        if not approval.confirm_send(room, message, cancelled, **options):
             return {"status": "cancelled", "message": "No text was inserted or sent."}
 
         def reauthorize():
@@ -162,7 +164,7 @@ def send_text(room: str, message: str, cancelled: threading.Event) -> dict:
                 raise config.PolicyError("Chat window changed after approval.")
 
         reauthorize()
-        return _dispatch(target, message, reauthorize)
+        return _dispatch(target, message, reauthorize, initial)
     except config.PolicyError as exc:
         return {"status": "blocked", "error": str(exc)}
     except Exception:

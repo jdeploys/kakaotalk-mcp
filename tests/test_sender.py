@@ -278,3 +278,17 @@ def test_input_read_uses_unicode_buffer_and_preserves_body(monkeypatch):
         return 3
     monkeypatch.setattr(sender, "_message", send)
     assert sender._input_text(20) == "안녕!"
+
+
+def test_literal_prompt_requires_explicit_replacement_consent(prepared):
+    prepared[2].return_value = "메시지 입력"
+    assert call()["status"] == "cancelled"
+    assert approval.confirm_send.call_args.kwargs == {"replace_prompt": True}
+    prepared[3].assert_not_called()
+
+
+def test_prompt_changed_while_approving_is_preserved(dispatch_setup):
+    target, draft, send = dispatch_setup
+    draft.side_effect = ["new draft"]
+    assert sender._dispatch(target, "approved", lambda: None, "메시지 입력")["status"] == "blocked"
+    send.assert_not_called()

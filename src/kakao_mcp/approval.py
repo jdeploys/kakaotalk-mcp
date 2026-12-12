@@ -4,7 +4,7 @@ import threading
 APPROVAL_TIMEOUT_SECONDS = 120
 
 
-def confirm_send(room_name: str, message: str, cancelled: threading.Event) -> bool:
+def confirm_send(room_name: str, message: str, cancelled: threading.Event, *, replace_prompt: bool = False) -> bool:
     # Import lazily: headless/no-Tk systems may read, but cannot approve sends.
     import tkinter as tk
     from tkinter import ttk
@@ -46,8 +46,10 @@ def confirm_send(room_name: str, message: str, cancelled: threading.Event) -> bo
                 approved = True
             root.quit()
 
-        ttk.Checkbutton(root, variable=checked,
-                        text="방과 메시지 원문 전체를 확인했습니다.").grid(
+        consent = "방과 메시지 원문 전체를 확인했습니다."
+        if replace_prompt:
+            consent += " 입력창의 ‘메시지 입력’ 문구를 교체하는 데 동의합니다."
+        ttk.Checkbutton(root, variable=checked, text=consent).grid(
             row=4, column=0, padx=20, pady=8, sticky="w")
         buttons = ttk.Frame(root)
         buttons.grid(row=5, column=0, padx=20, pady=12, sticky="e")
